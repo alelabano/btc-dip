@@ -18,7 +18,10 @@ from hyperliquid.utils import constants
 # ============================================================
 
 load_dotenv()
+import requests
 
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 PRIVATE_KEY = os.getenv("HYPERLIQUID_PRIVATE_KEY")
 ACCOUNT_ADDRESS = os.getenv("HYPERLIQUID_ACCOUNT_ADDRESS")
 
@@ -126,6 +129,23 @@ SPOT_COIN, BASE_COIN = resolve_spot_coin()
 def log(message):
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     print(f"[{now}] {message}", flush=True)
+
+def send_telegram(message):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return False
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": message},
+            timeout=10,
+        )
+        if not r.ok:
+            log(f"TELEGRAM ERRORE | HTTP {r.status_code}: {r.text[:200]}")
+            return False
+        return True
+    except Exception as e:
+        log(f"TELEGRAM ERRORE | {e}")
+        return False
 
 
 # ============================================================
@@ -647,7 +667,10 @@ def place_buy(state):
         f"investiti ${actual_notional:.4f} | "
         f"TP ${target_price:.2f}"
     )
-
+    send_telegram(
+    f"BUY BTC\nLotto #{lot['id']}\n{actual_size:.8f} BTC @ ${actual_price:.2f}\n"
+    f"Investiti ${actual_notional:.2f}\nTP ${target_price:.2f}"
+    )
     return True
 
 
@@ -802,7 +825,10 @@ def sell_lot(state, lot):
         f"prezzo ${sell_price:.2f} | "
         f"PnL netto ${net_pnl:.4f}"
     )
-
+    send_telegram(
+    f"SELL BTC\nLotto #{lot['id']}\n{sold_size:.8f} BTC @ ${sell_price:.2f}\n"
+    f"PnL netto ${net_pnl:+.4f}"
+    )
     return True
 
 
@@ -961,7 +987,12 @@ def run():
         f"MAX BTC ${MAX_POSITION_USD:.2f} | "
         f"MAX BUY SETT {MAX_WEEKLY_BUYS}"
     )
-
+    send_telegram(
+    f"BTC SPOT\nPnL totale ${performance['total_net_pnl']:+.2f} "
+    f"({performance['return_percent']:+.2f}%)\n"
+    f"BTC {performance['btc_size']:.8f} (${performance['btc_value']:.2f})\n"
+    f"USDC ${performance['usdc_available']:.2f}"
+    )
     log_capital()
 
     # --------------------------------------------------------
@@ -1033,5 +1064,6 @@ if __name__ == "__main__":
             run()
         except Exception as e:
             log(f"ERRORE FATALE | {e}\n{traceback.format_exc()}")
+            send_telegram(f"ERRORE BOT BTC\n{str(e)[:300]}")
 
         time.sleep(LOOP_INTERVAL_SECONDS)
