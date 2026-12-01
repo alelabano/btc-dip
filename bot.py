@@ -1050,7 +1050,7 @@ def run():
         f"PnL totale ${performance['total_net_pnl']:.4f} | "
         f"rendimento {performance['return_percent']:.2f}%"
     )
-
+    send_telegram(f"ERRORE BOT BTC\n{str(e)[:300]}")
 
 # ============================================================
 # START
@@ -1064,6 +1064,5 @@ if __name__ == "__main__":
             run()
         except Exception as e:
             log(f"ERRORE FATALE | {e}\n{traceback.format_exc()}")
-            send_telegram(f"ERRORE BOT BTC\n{str(e)[:300]}")
 
         time.sleep(LOOP_INTERVAL_SECONDS)
