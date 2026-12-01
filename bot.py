@@ -987,12 +987,6 @@ def run():
         f"MAX BTC ${MAX_POSITION_USD:.2f} | "
         f"MAX BUY SETT {MAX_WEEKLY_BUYS}"
     )
-    send_telegram(
-    f"BTC SPOT\nPnL totale ${performance['total_net_pnl']:+.2f} "
-    f"({performance['return_percent']:+.2f}%)\n"
-    f"BTC {performance['btc_size']:.8f} (${performance['btc_value']:.2f})\n"
-    f"USDC ${performance['usdc_available']:.2f}"
-    )
     log_capital()
 
     # --------------------------------------------------------
@@ -1050,7 +1044,13 @@ def run():
         f"PnL totale ${performance['total_net_pnl']:.4f} | "
         f"rendimento {performance['return_percent']:.2f}%"
     )
-    send_telegram(f"ERRORE BOT BTC\n{str(e)[:300]}")
+
+    send_telegram(
+        f"BTC SPOT\nPnL totale ${performance['total_net_pnl']:+.2f} "
+        f"({performance['return_percent']:+.2f}%)\n"
+        f"BTC {performance['btc_size']:.8f} (${performance['btc_value']:.2f})\n"
+        f"USDC ${performance['usdc_available']:.2f}"
+    )
 
 # ============================================================
 # START
@@ -1064,5 +1064,6 @@ if __name__ == "__main__":
             run()
         except Exception as e:
             log(f"ERRORE FATALE | {e}\n{traceback.format_exc()}")
+            send_telegram(f"ERRORE BOT BTC\n{str(e)[:300]}")
 
         time.sleep(LOOP_INTERVAL_SECONDS)
