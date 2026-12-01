@@ -130,6 +130,9 @@ def log(message):
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     print(f"[{now}] {message}", flush=True)
 
+CYCLE = {"sell": "", "buy": ""}
+
+
 def send_telegram(message):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return False
@@ -576,10 +579,15 @@ def place_buy(state):
             f"BUY ${BUY_USD:.2f} | "
             f"MAX ${MAX_POSITION_USD:.2f}"
         )
+        CYCLE["buy"] = (
+            f"NO - dip raggiunto ma limite posizione: BTC ${current_position_value:.2f} "
+            f"+ BUY ${BUY_USD:.2f} > MAX ${MAX_POSITION_USD:.2f}"
+        )
         return False
 
     if state["weekly_buys"] >= MAX_WEEKLY_BUYS:
         log(f"BUY BLOCCATO | limite settimanale {MAX_WEEKLY_BUYS}")
+        CYCLE["buy"] = f"NO - dip raggiunto ma limite settimanale ({MAX_WEEKLY_BUYS} buy) esaurito"
         return False
 
     if balances["usdc_available"] < BUY_USD:
@@ -587,6 +595,10 @@ def place_buy(state):
             f"BUY BLOCCATO | "
             f"USDC disponibili ${balances['usdc_available']:.4f} | "
             f"necessari ${BUY_USD:.2f}"
+        )
+        CYCLE["buy"] = (
+            f"NO - dip raggiunto ma USDC insufficienti: "
+            f"${balances['usdc_available']:.2f} < ${BUY_USD:.2f}"
         )
         return False
 
@@ -601,6 +613,7 @@ def place_buy(state):
 
     if buy_size <= 0:
         log("BUY BLOCCATO | size BTC non valida")
+        CYCLE["buy"] = "NO - dip raggiunto ma size BTC non valida"
         return False
 
     order_start_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -667,6 +680,10 @@ def place_buy(state):
         f"investiti ${actual_notional:.4f} | "
         f"TP ${target_price:.2f}"
     )
+    CYCLE["buy"] = (
+        f"SI - lotto #{lot['id']}, {actual_size:.8f} BTC @ ${actual_price:.2f} "
+        f"(${actual_notional:.2f}), TP ${target_price:.2f}"
+    )
     send_telegram(
     f"BUY BTC\nLotto #{lot['id']}\n{actual_size:.8f} BTC @ ${actual_price:.2f}\n"
     f"Investiti ${actual_notional:.2f}\nTP ${target_price:.2f}"
@@ -701,11 +718,15 @@ def sell_lot(state, lot):
     sell_size = round_btc(lot["remaining_size"] * SELL_PERCENT / 100)
 
     if sell_size <= 0:
+        CYCLE["sell"] = f"NO - lotto #{lot['id']} troppo piccolo da vendere"
         return False
 
     current_price = get_spot_price()
 
     if current_price < lot["target_price"]:
+        CYCLE["sell"] = (
+            f"NO - lotto #{lot['id']}: prezzo ${current_price:.2f} < target ${lot['target_price']:.2f}"
+        )
         return False
 
     balances = get_spot_balances()
@@ -825,6 +846,10 @@ def sell_lot(state, lot):
         f"prezzo ${sell_price:.2f} | "
         f"PnL netto ${net_pnl:.4f}"
     )
+    CYCLE["sell"] = (
+        f"SI - lotto #{lot['id']}, {sold_size:.8f} BTC @ ${sell_price:.2f}, "
+        f"PnL netto ${net_pnl:+.4f}"
+    )
     send_telegram(
     f"SELL BTC\nLotto #{lot['id']}\n{sold_size:.8f} BTC @ ${sell_price:.2f}\n"
     f"PnL netto ${net_pnl:+.4f}"
@@ -840,6 +865,17 @@ def check_sell(state):
     eligible = get_sellable_lots(state)
 
     if not eligible:
+        lots = [l for l in state["open_lots"] if l["remaining_size"] > POSITION_TOLERANCE]
+        if not lots:
+            CYCLE["sell"] = "NO - nessun lotto aperto da vendere"
+        else:
+            price = get_spot_price()
+            nxt = min(lots, key=lambda l: l["target_price"])
+            gap = (nxt["target_price"] / price - 1) * 100
+            CYCLE["sell"] = (
+                f"NO - nessun lotto ha raggiunto il TP: prezzo ${price:.2f}, "
+                f"prossimo target ${nxt['target_price']:.2f} (mancano {gap:.2f}%)"
+            )
         return False
 
     # FIFO
@@ -878,7 +914,11 @@ def check_buy(state, current_price):
     if drop_percent >= DIP_PERCENT:
         log(f"DIP RILEVATO | Il prezzo è sceso del {drop_percent:.2f}% (>= {DIP_PERCENT:.2f}%) dal riferimento.")
         return place_buy(state)
-        
+
+    CYCLE["buy"] = (
+        f"NO - ribasso {drop_percent:.2f}% < DIP {DIP_PERCENT:.2f}% "
+        f"(prezzo ${current_price:.2f}, riferimento {ref_type} ${reference:.2f})"
+    )
     return False
 
 
@@ -971,6 +1011,9 @@ def log_capital():
 def run():
     global state
 
+    CYCLE["sell"] = ""
+    CYCLE["buy"] = ""
+
     state = load_state()
 
     refresh_week(state)
@@ -1012,6 +1055,13 @@ def run():
 
         log_capital()
 
+        send_telegram(
+            f"BTC SPOT | ciclo\n"
+            f"Prezzo ${current_price:.2f}\n"
+            f"SELL: {CYCLE['sell']}\n"
+            f"BUY: NO - non valutato, SELL eseguito in questo ciclo"
+        )
+
         return
 
     # --------------------------------------------------------
@@ -1046,7 +1096,11 @@ def run():
     )
 
     send_telegram(
-        f"BTC SPOT\nPnL totale ${performance['total_net_pnl']:+.2f} "
+        f"BTC SPOT | ciclo\n"
+        f"Prezzo ${current_price:.2f}\n"
+        f"SELL: {CYCLE['sell']}\n"
+        f"BUY: {CYCLE['buy']}\n"
+        f"PnL totale ${performance['total_net_pnl']:+.2f} "
         f"({performance['return_percent']:+.2f}%)\n"
         f"BTC {performance['btc_size']:.8f} (${performance['btc_value']:.2f})\n"
         f"USDC ${performance['usdc_available']:.2f}"
